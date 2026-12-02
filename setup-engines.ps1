@@ -1,16 +1,44 @@
+
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-foreach ($v in @('18.0.0','17.1.0')) {
-  $major = $v.Split('.')[0]
-  $dest = "engines/$major"
-  New-Item -ItemType Directory -Force $dest | Out-Null
-  $meta = Invoke-RestMethod "https://data.jsdelivr.com/v1/package/npm/stockfish@$v/flat"
-  $js = $meta.files | Where-Object { $_.name -match 'lite-single[^/]*\.js$' } | Select-Object -First 1
-  if (!$js) { throw "No lite single-thread engine found for $v" }
-  $stem = $js.name -replace '\.js$',''
-  $assets = $meta.files | Where-Object { $_.name.StartsWith($stem) -and $_.name -match '\.(js|wasm)$' }
-  foreach ($asset in $assets) { $name = Split-Path $asset.name -Leaf; Invoke-WebRequest "https://cdn.jsdelivr.net/npm/stockfish@$v$($asset.name)" -OutFile "$dest/$name" }
-  $original = Split-Path $js.name -Leaf
-  Set-Content "$dest/engine.js" "importScripts('$original');" -Encoding ascii
-  Write-Host "Installed Stockfish $v"
+
+foreach ($v in @('19.0.1', '18.0.0', '17.1.0')) {
+    $major = $v.Split('.')[0]
+    $dest = "engines/$major"
+    $temp = Join-Path $env:TEMP "movescope-stockfish-$v"
+
+    New-Item -ItemType Directory -Force $dest | Out-Null
+    New-Item -ItemType Directory -Force $temp | Out-Null
+
+    Write-Host "Downloading Stockfish $v..."
+
+    $meta = Invoke-RestMethod "https://registry.npmjs.org/stockfish/$v"
+    $archive = Join-Path $temp "stockfish.tgz"
+
+    Invoke-WebRequest -Uri $meta.dist.tarball -OutFile $archive -UseBasicParsing
+
+    Write-Host "Extracting engine files..."
+
+    tar -xzf $archive -C $temp
+
+    $js = Get-ChildItem $temp -Recurse -File |
+        Where-Object { $_.Name -match 'lite-single.*\.js$' } |
+        Select-Object -First 1
+
+    if (!$js) {
+        throw "Lite engine not found for $v"
+    }
+
+    Get-ChildItem $js.DirectoryName -File |
+        Where-Object {
+            $_.Name.StartsWith($js.BaseName) -and
+            $_.Extension -in @('.js', '.wasm')
+        } |
+        Copy-Item -Destination $dest -Force
+
+    Set-Content "$dest/engine.js" "importScripts('$($js.Name)');" -Encoding ascii
+
+    Write-Host "Installed Stockfish $v" -ForegroundColor Green
 }
+
+Write-Host "Engine setup completed." -ForegroundColor Green
